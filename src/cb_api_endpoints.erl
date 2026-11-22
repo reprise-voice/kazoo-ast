@@ -841,12 +841,18 @@ get_app(App, Acc) ->
 
 -spec process_application(atom(), callback_configs()) -> callback_configs().
 process_application(App, Acc) ->
-    EBinDir = code:lib_dir(App, 'ebin'),
-    ?LOG_DEBUG("processing ~s modules: ", [App]),
-    Fun = fun(File, Acc1) -> process_module(App, File, Acc1) end,
-    Processed = filelib:fold_files(EBinDir, "^cb_.*.beam\$", 'false', Fun, Acc),
-    ?LOG_DEBUG(" done~n"),
-    Processed.
+    case code:lib_dir(App) of
+        {'error', 'bad_name'} ->
+            ?LOG_DEBUG("application ~s is not present, skipping~n", [App]),
+            Acc;
+        AppDir ->
+            EBinDir = filename:join(AppDir, "ebin"),
+            ?LOG_DEBUG("processing ~s modules: ", [App]),
+            Fun = fun(File, Acc1) -> process_module(App, File, Acc1) end,
+            Processed = filelib:fold_files(EBinDir, "^cb_.*.beam\$", 'false', Fun, Acc),
+            ?LOG_DEBUG(" done~n"),
+            Processed
+    end.
 
 -spec process_module(atom(), file:filename_all(), callback_configs()) -> callback_configs().
 process_module(App, File, Acc) ->
