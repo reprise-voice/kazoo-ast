@@ -139,9 +139,11 @@ build_from_pattern(PatternProperties, Acc, ParentProperty) ->
 %%     end.
 
 save_module(Id, FileContents) ->
+    'ok' = file:write_file(module_filename(clean_name(Id)), FileContents).
+
+module_filename(Name) ->
     SrcDir = filename:join(code:lib_dir('kazoo_documents'), "src"),
-    Filename = filename:join([SrcDir, <<"kzd_", (clean_name(Id))/binary, ".erl.src">>]),
-    'ok' = file:write_file(Filename, FileContents).
+    filename:join([SrcDir, <<"kzd_", Name/binary, ".erl.src">>]).
 
 accessor_from_pattern(<<"^_", _/binary>>, _Properties, Acc) -> Acc;
 accessor_from_pattern(<<"^_pvt", _/binary>>, _Properties, Acc) -> Acc;
@@ -410,12 +412,30 @@ base_module(SchemaName) ->
     module_comment(Name) ++ ["-", "module(kzd_"] ++ [Name] ++ [").\n"].
 
 module_comment(Name) ->
-    {Year, _, _} = erlang:date(),
     ["%%%-----------------------------------------------------------------------------\n"
-    ,"%%% @copyright (C) 2010-" ++ kz_term:to_list(Year) ++ ", 2600Hz\n"
+    ,copyright_line(Name)
     ,"%%% @doc Accessors for `" ++ [Name] ++ "' document.\n"
     ,"%%% @end\n"
     ,"%%%-----------------------------------------------------------------------------\n"].
+
+%% A module that exists already keeps its copyright line, so regenerating
+%% it does not depend on the year it is run in and does not overwrite an
+%% owner or a year range set in the file; a new module gets the current
+%% year.
+copyright_line(Name) ->
+    case file:read_file(module_filename(Name)) of
+        {'ok', Contents} ->
+            Opts = [{'capture', 'first', 'binary'}, 'multiline'],
+            case re:run(Contents, <<"^%%% @copyright [^\n]*\n">>, Opts) of
+                {'match', [Line]} -> Line;
+                'nomatch' -> default_copyright_line()
+            end;
+        {'error', _} -> default_copyright_line()
+    end.
+
+default_copyright_line() ->
+    {Year, _, _} = erlang:date(),
+    "%%% @copyright (C) 2010-" ++ kz_term:to_list(Year) ++ ", 2600Hz\n".
 
 clean_name([]) -> [];
 clean_name([_|_]=Names) ->
