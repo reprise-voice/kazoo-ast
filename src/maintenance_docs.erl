@@ -53,13 +53,50 @@ to_docs(Modules) ->
 
 to_module_doc(Module, ExportedFuns) ->
     RefDoc = module_to_ref_doc_path(Module),
-    Content = exported_funs_to_doc(maps:to_list(ExportedFuns)),
-    'ok' = file:write_file(RefDoc, Content).
+    {Descriptions, Trailer} = existing_doc(RefDoc),
+    Content = exported_funs_to_doc(maps:to_list(ExportedFuns), Descriptions),
+    'ok' = file:write_file(RefDoc, [Content, Trailer]).
 
--spec exported_funs_to_doc([{{atom(), arity()}, list()}]) -> iodata().
-exported_funs_to_doc(ExportedFuns) ->
+%%------------------------------------------------------------------------------
+%% @doc What a person added to an existing reference doc and regenerating it
+%% keeps: the Description cell of each function's row (keyed by
+%% `function/arity') and any text after the table.
+%% @end
+%%------------------------------------------------------------------------------
+-spec existing_doc(file:filename_all()) -> {#{binary() => binary()}, binary()}.
+existing_doc(RefDoc) ->
+    case file:read_file(RefDoc) of
+        {'ok', Contents} -> existing_doc_lines(binary:split(Contents, <<"\n">>, ['global']), #{}, 'header');
+        {'error', _} -> {#{}, <<>>}
+    end.
+
+existing_doc_lines([], Descriptions, _State) ->
+    {Descriptions, <<>>};
+existing_doc_lines([<<"|", _/binary>>=Line | Lines], Descriptions, State)
+  when State =:= 'header'; State =:= 'table' ->
+    existing_doc_lines(Lines, add_description(Line, Descriptions), 'table');
+existing_doc_lines([_Line | Lines], Descriptions, 'header') ->
+    existing_doc_lines(Lines, Descriptions, 'header');
+existing_doc_lines(Lines, Descriptions, 'table') ->
+    {Descriptions, kz_binary:join(Lines, <<"\n">>)}.
+
+add_description(Line, Descriptions) ->
+    case re:run(Line
+               ,<<"^\\| `([^`]+)` \\| (?:`[^`]*`)? *\\| (.*[^ ]) *\\|\\s*$">>
+               ,[{'capture', 'all_but_first', 'binary'}]
+               )
+    of
+        {'match', [FunArity, Description]} -> Descriptions#{FunArity => Description};
+        'nomatch' -> Descriptions
+    end.
+
+-spec exported_funs_to_doc([{{atom(), arity()}, list()}], #{binary() => binary()}) -> iodata().
+exported_funs_to_doc(ExportedFuns, Descriptions) ->
     [doc_header()
-    ,lists:foldr(fun exported_fun_to_doc/2, [], lists:keysort(1, ExportedFuns))
+    ,lists:foldr(fun(ExportedFun, Acc) -> exported_fun_to_doc(ExportedFun, Descriptions, Acc) end
+                ,[]
+                ,lists:keysort(1, ExportedFuns)
+                )
     ].
 
 doc_header() ->
@@ -68,13 +105,17 @@ doc_header() ->
         "| -------- | --------- | ----------- |\n"
         .
 
-exported_fun_to_doc({{Function, Arity}, Args}, Acc) ->
-    [["| `", kz_term:to_list(Function), "/", kz_term:to_list(Arity), "` "
+exported_fun_to_doc({{Function, Arity}, Args}, Descriptions, Acc) ->
+    FunArity = iolist_to_binary([kz_term:to_list(Function), "/", kz_term:to_list(Arity)]),
+    [["| `", FunArity, "` "
       "| ", args_to_cell(Args), " "
-      "| |\n"
+      "| ", description_cell(maps:get(FunArity, Descriptions, 'undefined'))
      ]
     | Acc
     ].
+
+description_cell('undefined') -> "|\n";
+description_cell(Description) -> [Description, " |\n"].
 
 args_to_cell([]) -> <<>>;
 args_to_cell(Args) ->
