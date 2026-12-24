@@ -14,6 +14,10 @@
         ,build_accessor/1
         ]).
 
+-ifdef(TEST).
+-export([default_value/2]).
+-endif.
+
 -include_lib("kazoo_stdlib/include/kz_types.hrl").
 -include_lib("kazoo_stdlib/include/kazoo_json.hrl").
 -include_lib("kazoo_stdlib/include/kz_log.hrl").
@@ -374,6 +378,7 @@ list_return_subtype(_Schema, <<"object">>) -> "kz_json:objects()";
 list_return_subtype(_Schema, _Type) ->
     "list()".
 
+-spec default_value(kz_json:object(), string()) -> iodata().
 default_value(Schema, JSONGetterFun) ->
     default_value_str(JSONGetterFun, kz_json:get_value(<<"default">>, Schema)).
 
@@ -383,19 +388,30 @@ default_value_str("get_ne_binary_value", Default) ->
     ["<<\"", Default, "\">>"];
 default_value_str("get_binary_value", Default) ->
     ["<<\"", Default, "\">>"];
-default_value_str("get_list_value", []) ->
-    "\[\]";
 default_value_str("is_true", Default) ->
     ["'", kz_term:to_binary(Default), "'"];
 default_value_str("is_false", Default) ->
     ["'", kz_term:to_binary(Default), "'"];
 default_value_str("get_boolean_value", Default) ->
     ["'", kz_term:to_binary(Default), "'"];
-
-default_value_str(_JSONGetterFun, ?EMPTY_JSON_OBJECT) ->
-    "kz_json:new()";
 default_value_str(_JSONGetterFun, Default) ->
-    kz_term:to_binary(Default).
+    default_literal(Default).
+
+%% The Erlang source of a default. What has no literal here (an object
+%% with keys, null) stops the build instead of being written as something
+%% else.
+default_literal(?EMPTY_JSON_OBJECT) ->
+    "kz_json:new()";
+default_literal(Default) when is_list(Default) ->
+    ["[", lists:join(", ", [default_literal(Item) || Item <- Default]), "]"];
+default_literal(Default) when is_binary(Default) ->
+    unicode:characters_to_binary(io_lib:format("~0tp", [Default]));
+default_literal(Default) when is_boolean(Default) ->
+    ["'", kz_term:to_binary(Default), "'"];
+default_literal(Default) when is_number(Default) ->
+    kz_term:to_binary(Default);
+default_literal(Default) ->
+    erlang:error({'unsupported_default', Default}).
 
 default_return_type("kz_json:" ++ Type, "'undefined'") ->
     "kz_term:api_" ++ Type;
